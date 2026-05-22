@@ -1,0 +1,28 @@
+{
+  "name": "maze-roguelike",
+  "version": "2.0.0",
+  "description": "ダーク探索ローグライク - Node.js版",
+  "main": "maze_roguelike_v2.js",
+  "type": "commonjs",
+  "bin": {
+    "maze-roguelike": "maze_roguelike_v2.js"
+  },
+  "scripts": {
+    "start": "node maze_roguelike_v2.js",
+    "play": "node maze_roguelike_v2.js"
+  },
+  "keywords": [
+    "roguelike",
+    "dungeon",
+    "cli",
+    "game"
+  ],
+  "author": "TarKy, Claude",
+  "license": "MIT",
+  "engines": {
+    "node": ">=14.0.0"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}
