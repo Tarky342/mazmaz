@@ -1,6 +1,16 @@
 /**
- * ダーク探索ローグライク - Node.js完全版 v4.0
+ * ダーク探索ローグライク - Node.js完全版 v5.0
  * Original by TarKy / 移植・改善: Claude
+ *
+ * v5.0 変更点（v4.0 → v5.0）:
+ *  [I] 探索ナレーション: 部屋タイプ・HP・周囲状況に応じた状況描写
+ *  [I] 移動時の環境テキスト: ランダムな雰囲気メッセージ
+ *  [I] 戦闘フレーバーテキスト: ダメージ量・ヒット・回避に応じた演出
+ *  [I] HP緊急警告: 低HP時の切迫感テキスト
+ *  [I] ボス戦強化: フェーズ移行台詞・特殊行動演出
+ *  [I] 死亡演出強化: 状況に応じた最期のナレーション
+ *  [I] アイテム取得・使用のフレーバー追加
+ *  [I] レベルアップ演出強化
  *
  * v4.0 変更点（v3.0 → v4.0）:
  *  [U] 初回移動時のみ「静寂を裂くように…」を表示（起動時から移動時に移動）
@@ -72,6 +82,137 @@ const BOSS_SPD = 2;
 const PATH_CACHE_MAX = 300; // [B] キャッシュ上限
 const DODGE_PER_SPD = 7; // SPD差1につき回避率+7%
 const MAX_DODGE = 35; // 最大回避率 35%
+
+// ─────────────────────────────────────────────────────────────
+// 没入感テキストテーブル
+// ─────────────────────────────────────────────────────────────
+
+// 移動時の環境ナレーション（ランダム）
+const AMBIENT_TEXTS = [
+  "遠くで水の滴る音が聞こえる。",
+  "冷たい風が足元をなでていく。",
+  "壁の向こうで何かが動く気配がした。",
+  "松明の炎が揺らめき、影が踊る。",
+  "石畳の隙間から、黴の匂いが漂う。",
+  "微かな唸り声が、どこかから聞こえた。",
+  "奥深くから、金属が擦れる音がする。",
+  "静寂が耳を圧迫するような、深い闇の中。",
+  "足音が迷宮の壁に反響して、自分の数が増えたように感じた。",
+  "どこかで骨が踏み砕かれる音がした。前の探索者の成れの果てか。",
+];
+
+// HP状況別ナレーション
+const HP_FLAVOR = {
+  critical: [
+    // 30%以下
+    colors.brightRed + "── 血の味がする。まずい…" + colors.reset,
+    colors.brightRed + "── 視界が霞む。限界が近い。" + colors.reset,
+    colors.brightRed + "── 傷が深い。このままでは…" + colors.reset,
+  ],
+  low: [
+    // 50%以下
+    colors.red + "── 体が重い。慎重に行かなければ。" + colors.reset,
+    colors.red + "── 傷が痛む。回復しておきたい。" + colors.reset,
+  ],
+  full: [
+    // 90%以上
+    colors.green + "── 体は万全だ。" + colors.reset,
+  ],
+};
+
+// 攻撃ヒット時のフレーバー（ダメージ量別）
+const ATTACK_FLAVOR_PLAYER = {
+  high: ["会心の一撃！", "急所を捉えた！", "必殺の一撃が炸裂した！"],
+  mid: ["手応えあり！", "まずまずの一撃。", "確かなダメージを与えた。"],
+  low: ["浅い傷をつけた。", "かすり傷程度か…", "少しだけ削った。"],
+};
+const ATTACK_FLAVOR_ENEMY = {
+  high: [
+    "激しい打撃を受けた！",
+    "ズシリと重い一撃！",
+    "強烈な一撃が突き刺さる！",
+  ],
+  mid: ["鋭い爪が掠める。", "重い打撃を受けた。", "ダメージを受けた。"],
+  low: ["軽い一撃。なんとか耐えた。", "掠り傷程度だ。", "小さなダメージ。"],
+};
+
+// 戦闘勝利フレーバー
+const VICTORY_FLAVOR = [
+  "息を整え、先へ進む。",
+  "敵の屍を踏み越え、奥へと向かう。",
+  "返り血を拭い、歩みを再開する。",
+  "静寂が戻った。しかし、ここで気を緩めるわけにはいかない。",
+];
+
+// 部屋タイプ別入室テキスト
+const ROOM_ENTER_FLAVOR = {
+  merchant: [
+    "燭台の光の中に、にこやかな人影が見えた。",
+    "香辛料と革の匂い。商人がいるようだ。",
+  ],
+  spring: [
+    "清らかな泉の音が耳に届く。疲れた体が癒されていく…",
+    "冷たく透き通った水が、傷口をやさしく洗う。",
+  ],
+  shrine: [
+    "古い祠が薄明かりの中に浮かび上がる。何かを感じた。",
+    "祠の前に立つと、不思議な力が体に流れ込んできた。",
+  ],
+  dark: [
+    "空気が重い。視界が歪む気がする……",
+    "暗黒が渦を巻くように立ち込める。背筋が凍りつく。",
+  ],
+};
+
+// ボスフェーズ2移行台詞
+const BOSS_PHASE2_LINES = [
+  "「ちぃ……小癪な！」",
+  "「まだだ……まだ終わらんッ！！」",
+  "「貴様……本気を出させるとは……！」",
+];
+
+// 逃走成功テキスト
+const ESCAPE_SUCCESS = [
+  "必死に走り、曲がり角を幾つも曲がった。追ってくる気配はない。",
+  "全力で駆け、敵を撒くことができた。心臓が激しく打っている。",
+  "間一髪、暗がりに身を潜め、やり過ごした。",
+];
+
+// 逃走失敗テキスト
+const ESCAPE_FAIL = [
+  "足がもつれ、逃げられなかった！",
+  "出口を見つける前に、敵に追いつかれた！",
+  "逃げ道がない！戦うしかない！",
+];
+
+// 死亡ナレーション（残りHP別）
+const DEATH_FLAVOR = [
+  "── 遠くに、光が見える気がした。",
+  "── 迷宮の冷たい空気が、最期の呼吸を奪っていく……",
+  "── あなたの名は、この迷宮に刻まれた。",
+];
+
+// ユーティリティ: 配列からランダム取得
+function pickRandom(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+// HP状態テキストを返す
+function getHpFlavor() {
+  const ratio = player.hp / player.maxHp;
+  if (ratio <= 0.3) return pickRandom(HP_FLAVOR.critical);
+  if (ratio <= 0.5) return pickRandom(HP_FLAVOR.low);
+  if (ratio >= 0.9) return pickRandom(HP_FLAVOR.full);
+  return null;
+}
+
+// ダメージ量に応じた攻撃フレーバーを返す
+function getAttackFlavor(dmg, maxAtk, table) {
+  const ratio = dmg / maxAtk;
+  if (ratio >= 1.5) return pickRandom(table.high);
+  if (ratio >= 0.8) return pickRandom(table.mid);
+  return pickRandom(table.low);
+}
 
 // ─────────────────────────────────────────────────────────────
 // UIテーマ
@@ -163,11 +304,39 @@ class Item {
 }
 
 const ITEM_TABLE = [
-  new Item("sword", "古びた剣", "atk", 2, 8, "ATK+2。重いが頼もしい。"),
-  new Item("boots", "軽い靴", "spd", 2, 8, "SPD+2。足音が少し軽くなる。"),
-  new Item("lantern", "灯火", "vision", 1, 10, "視界+1。暗闇が少し晴れる。"),
-  new Item("cursed", "呪いの爪", "cursed", 0, 2, "HP-3, ATK+5。代償を払う力。"),
-  new Item("heal", "回復薬", "heal", 5, 4, "HP+5を回復する。"),
+  new Item(
+    "sword",
+    "古びた剣|`sword`と入力",
+    "atk",
+    2,
+    8,
+    "ATK+2。重いが頼もしい。",
+  ),
+  new Item(
+    "boots",
+    "軽い靴|`boots`と入力",
+    "spd",
+    2,
+    8,
+    "SPD+2。足音が少し軽くなる。",
+  ),
+  new Item(
+    "lantern",
+    "灯火|`lantern`と入力",
+    "vision",
+    1,
+    10,
+    "視界+1。暗闇が少し晴れる。",
+  ),
+  new Item(
+    "cursed",
+    "呪いの爪|`cursed`と入力",
+    "cursed",
+    0,
+    2,
+    "HP-3, ATK+5。代償を払う力。",
+  ),
+  new Item("heal", "回復薬|`heal`と入力", "heal", 5, 4, "HP+5を回復する。"),
 ];
 
 const ITEM_BY_NAME = Object.fromEntries(ITEM_TABLE.map((i) => [i.name, i]));
@@ -552,26 +721,40 @@ function displayMap() {
 // ─────────────────────────────────────────────────────────────
 // ミニマップを右カラムに常時表示
 // ─────────────────────────────────────────────────────────────
-const MINI_LEFT_WIDTH = 38; // 左カラムの表示幅（visible chars 換算）
+const MINI_LEFT_WIDTH = 38;
+const MAP_WIDTH = 23;
 
 function displayWithMiniMap(leftLines = []) {
   const mapLines = buildMapLines();
-  // ヘッダーにプレイヤー座標を表示
-  const coordStr = `(${player.pos[0]},${player.pos[1]})`;
-  const mapHeader = colors.cyan + `┌─ ミニマップ ${coordStr} ─┐` + colors.reset;
-  // フッターをヘッダーの visible 幅に合わせる
-  const innerWidth = visibleLength(mapHeader) - 2; // ┌ と ┐ を除く
-  const mapFooter = colors.cyan + `└${"─".repeat(innerWidth)}┘` + colors.reset;
 
-  const rightLines = [mapHeader, ...mapLines, mapFooter];
+  const coordStr = `(${player.pos[0]},${player.pos[1]})`;
+
+  const rawHeader = `┌─ ミニマップ ${coordStr} ─┐`;
+
+  const mapHeader =
+    colors.cyan + padEndVisible(rawHeader, MAP_WIDTH) + colors.reset;
+
+  const mapFooter =
+    colors.cyan + `└${"─".repeat(MAP_WIDTH - 2)}┘` + colors.reset;
+
+  const rightLines = [
+    mapHeader,
+    ...mapLines.map((line) => padEndVisible(line, MAP_WIDTH)),
+    mapFooter,
+  ];
+
   const maxRows = Math.max(leftLines.length, rightLines.length);
 
   console.log();
+
   for (let i = 0; i < maxRows; i++) {
-    const left = leftLines[i] !== undefined ? leftLines[i] : "";
-    const right = rightLines[i] !== undefined ? rightLines[i] : "";
+    const left = leftLines[i] ?? "";
+
+    const right = rightLines[i] ?? "";
+
     console.log(padEndVisible(left, MINI_LEFT_WIDTH) + "  " + right);
   }
+
   console.log();
 }
 
@@ -630,21 +813,39 @@ function useItem(itemName) {
   switch (item.effect) {
     case "atk":
       player.atk += item.value;
-      return colors.yellow + `ATK が ${item.value} 上昇した！` + colors.reset;
+      return (
+        colors.yellow +
+        `剣を構えると、体に力が満ちていく。ATK が ${item.value} 上昇した！` +
+        colors.reset
+      );
     case "spd":
       player.spd += item.value;
-      return colors.yellow + `SPD が ${item.value} 上昇した！` + colors.reset;
+      return (
+        colors.yellow +
+        `靴を履くと、足取りが軽くなった。SPD が ${item.value} 上昇した！` +
+        colors.reset
+      );
     case "vision":
       visionRadius += item.value;
       updateVisibility(player.pos);
-      return colors.yellow + `視界が広がった！` + colors.reset;
+      return (
+        colors.yellow + `灯火が闇を押し広げる。視界が広がった！` + colors.reset
+      );
     case "heal":
       player.hp = Math.min(player.hp + item.value, player.maxHp);
-      return colors.green + `HP が ${item.value} 回復した！` + colors.reset;
+      return (
+        colors.green +
+        `薬を飲むと、傷が癒えていく。HP が ${item.value} 回復した！` +
+        colors.reset
+      );
     case "cursed":
       player.hp -= 3;
       player.atk += 5;
-      return colors.red + `体に痛みが… HP-3 だが ATK+5!` + colors.reset;
+      return (
+        colors.red +
+        `禍々しい力が全身を駆け抜ける……！ HP-3 だが ATK+5!!` +
+        colors.reset
+      );
     default:
       player.items.splice(idx, 0, item);
       return colors.red + "アイテムが使用できません。" + colors.reset;
@@ -721,6 +922,8 @@ async function checkLevelUp() {
     player.maxHp += 5;
     player.hp = player.maxHp;
     player.atk++;
+    console.log();
+    await slowPrint("── 体の奥底から、新たな力が目覚めた……！", "MAGENTA", 35);
     await slowPrint(
       `★ レベルアップ！Lv.${player.level}  MaxHP+5 ATK+1 HP全回復`,
       "MAGENTA",
@@ -751,6 +954,11 @@ async function move(direction) {
   history.push([nx, ny]);
   updateVisibility(player.pos);
 
+  // 環境テキスト（10ターンに1回程度）
+  if (Math.random() < 0.15) {
+    await slowPrint(pickRandom(AMBIENT_TEXTS), "BLUE", 20);
+  }
+
   let msg = colors.blue + `(${nx}, ${ny})` + colors.reset;
 
   // アイテムチェック
@@ -758,12 +966,29 @@ async function move(direction) {
     const item = items[nkey];
     player.items.push(item);
     delete items[nkey];
-    msg = colors.green + `『${item.display}』を手に入れた！` + colors.reset;
+    const itemFlavors = {
+      sword: "冷たい鉄の感触が手に馴染む。",
+      boots: "足取りが軽くなった気がする。",
+      lantern: "灯りが闇をやわらかく押しのける。",
+      cursed: "触れた瞬間、体に鋭い痛みが走った…！",
+      heal: "ほのかに甘い香りがする。",
+    };
+    const flavor = itemFlavors[item.name] || "";
+    msg =
+      colors.green +
+      `『${item.display}』を手に入れた！` +
+      colors.reset +
+      (flavor ? "\n" + colors.cyan + flavor + colors.reset : "");
   }
 
   // 特別な部屋チェック
   if (specialRooms[nkey]) {
-    const roomResult = await handleSpecialRoom(nkey, specialRooms[nkey]);
+    const roomType = specialRooms[nkey];
+    const enterFlavor = ROOM_ENTER_FLAVOR[roomType];
+    if (enterFlavor) {
+      await slowPrint(pickRandom(enterFlavor), "CYAN", 28);
+    }
+    const roomResult = await handleSpecialRoom(nkey, roomType);
     if (roomResult) msg = roomResult;
   }
 
@@ -776,9 +1001,14 @@ async function move(direction) {
   // [A] 敵を動かす（移動後）
   const ambusher = moveEnemies();
   if (ambusher) {
-    console.log(colors.red + "\n奇襲だ！" + colors.reset);
+    await slowPrint("─── 背後から気配が…！", "RED", 30);
+    console.log(colors.red + "奇襲だ！" + colors.reset);
     return await fightEnemy(ambusher);
   }
+
+  // HP状況テキスト
+  const hpFlavor = getHpFlavor();
+  if (hpFlavor) msg += "\n" + hpFlavor;
 
   return msg;
 }
@@ -789,7 +1019,15 @@ async function move(direction) {
 async function fightEnemy(enemy) {
   console.clear();
   printSection("⚔  敵との戦闘  ⚔");
-  console.log(colors.red + `敵が襲いかかってきた！` + colors.reset);
+
+  // 出現フレーバー
+  const encounterFlavors = [
+    "暗がりから、唸り声とともに影が躍り出た！",
+    "足音に気づいた敵が、こちらへ向かってくる！",
+    "鋭い爪が松明の光に反射した。逃げ場はない。",
+    "何かが動いた。次の瞬間、敵が目の前に立っていた！",
+  ];
+  await slowPrint(pickRandom(encounterFlavors), "RED", 28);
   await slowPrint(
     `敵 HP: ${enemy.hp}  ATK: ${enemy.atk}  SPD: ${enemy.spd}`,
     "RED",
@@ -805,7 +1043,7 @@ async function fightEnemy(enemy) {
   const blitz = player.spd >= enemy.spd * 2; // 電光一撃: 敵の2倍以上 SPD なら追加ダメージ
 
   if (!playerFirst) {
-    console.log(colors.red + "敵の方が素早い！先手を取られた。" + colors.reset);
+    await slowPrint("敵の方が素早い！先手を取られた。", "RED", 25);
   }
   if (dodgeChance > 0) {
     console.log(
@@ -827,6 +1065,13 @@ async function fightEnemy(enemy) {
     console.log(
       `あなた: HP ${player.hp}/${player.maxHp}  |  敵: HP ${enemy.hp}/${enemy.maxHp}`,
     );
+
+    // HP警告
+    if (player.hp / player.maxHp <= 0.3) {
+      console.log(
+        colors.brightRed + "  ⚠ HP危険！回復か逃走を検討せよ！" + colors.reset,
+      );
+    }
 
     // 敵が先手の場合、プレイヤー行動前に攻撃
     if (!playerFirst && turn === 1) {
@@ -851,23 +1096,35 @@ async function fightEnemy(enemy) {
       const blitzNote = blitz
         ? colors.magenta + " ⚡電光一撃！" + colors.reset
         : "";
+      const flavor = getAttackFlavor(
+        dmg,
+        player.atk * (blitz ? 1.5 : 1),
+        ATTACK_FLAVOR_PLAYER,
+      );
       console.log(
         colors.yellow +
           `あなたの攻撃！敵に ${dmg} のダメージ。` +
           colors.reset +
-          blitzNote,
+          blitzNote +
+          colors.cyan +
+          ` ${flavor}` +
+          colors.reset,
       );
       player.guarding = false;
     } else if (cmd === "guard") {
       player.guarding = true;
-      console.log(
-        colors.cyan + `身構えた。次のダメージが半減される。` + colors.reset,
-      );
+      const guardFlavors = [
+        "息を整え、構える。次の一撃を迎え撃つ準備ができた。",
+        "盾を前に、身を低くした。ダメージが半減されるだろう。",
+      ];
+      console.log(colors.cyan + pickRandom(guardFlavors) + colors.reset);
     } else if (cmd === "charge") {
       player.charging = true;
-      console.log(
-        colors.magenta + `力を溜めている…次の攻撃が2倍になる。` + colors.reset,
-      );
+      const chargeFlavors = [
+        "奥歯を噛み締め、全力を次の一撃に込める…",
+        "深く息を吸い込み、力を凝縮させていく……",
+      ];
+      console.log(colors.magenta + pickRandom(chargeFlavors) + colors.reset);
     } else if (cmd === "use") {
       displayItems();
       if (player.items.length > 0) {
@@ -881,10 +1138,10 @@ async function fightEnemy(enemy) {
       if (Math.random() < escapeChance) {
         player.guarding = false;
         player.charging = false;
-        console.log(colors.green + `戦闘から逃げた！` + colors.reset);
+        await slowPrint(pickRandom(ESCAPE_SUCCESS), "GREEN", 28);
         return colors.green + "敵から逃げおおせた。" + colors.reset;
       } else {
-        console.log(colors.red + `逃げられなかった！` + colors.reset);
+        await slowPrint(pickRandom(ESCAPE_FAIL), "RED", 28);
       }
     } else {
       console.log(colors.red + `その行動は無効です。` + colors.reset);
@@ -907,10 +1164,12 @@ async function fightEnemy(enemy) {
     enemies = enemies.filter((e) => e !== enemy);
     player.guarding = false;
     player.charging = false;
+    await slowPrint(pickRandom(VICTORY_FLAVOR), "CYAN", 28);
     await slowPrint("敵を倒した！EXP+20  Gold+10", "GREEN", 35);
     await checkLevelUp();
     return "";
   } else {
+    await slowPrint(pickRandom(DEATH_FLAVOR), "RED", 45);
     return colors.red + "敗北した…" + colors.reset;
   }
 }
@@ -918,7 +1177,16 @@ async function fightEnemy(enemy) {
 // 敵の攻撃処理（回避判定つき）
 async function applyEnemyAttack(enemy, dodgeChance) {
   if (Math.random() * 100 < dodgeChance) {
-    console.log(colors.cyan + `敵の攻撃を回避した！` + colors.reset);
+    const dodgeFlavors = [
+      "紙一重で躱した！",
+      "間一髪、踏み込んで回避！",
+      "敵の爪が空を切った！",
+    ];
+    console.log(
+      colors.cyan +
+        `敵の攻撃を回避した！ ${pickRandom(dodgeFlavors)}` +
+        colors.reset,
+    );
     return;
   }
   let dmg = enemy.atk;
@@ -927,9 +1195,10 @@ async function applyEnemyAttack(enemy, dodgeChance) {
   const guardNote = player.guarding
     ? colors.cyan + "（ガード！）" + colors.reset
     : "";
+  const flavor = getAttackFlavor(dmg, enemy.atk, ATTACK_FLAVOR_ENEMY);
   console.log(
     colors.red +
-      `敵の攻撃！あなたに ${dmg} のダメージ。` +
+      `敵の攻撃！あなたに ${dmg} のダメージ。${flavor}` +
       colors.reset +
       guardNote,
   );
@@ -941,6 +1210,16 @@ async function applyEnemyAttack(enemy, dodgeChance) {
 async function fightBoss() {
   console.clear();
   printSection("👹  FINAL BOSS  👹");
+  await slowPrint("迷宮の最深部。", "MAGENTA", 60);
+  await new Promise((r) => setTimeout(r, 400));
+  await slowPrint("地の底から響くような声が、空気を震わせた。", "MAGENTA", 50);
+  await new Promise((r) => setTimeout(r, 300));
+  await slowPrint(
+    "「よくぞここまで辿り着いた……だが、ここが終わりだ。」",
+    "BRIGHT_RED",
+    45,
+  );
+  await new Promise((r) => setTimeout(r, 500));
   await slowPrint("暗黒の王が現れた…！", "MAGENTA", 50);
 
   const dodgeChance = Math.max(
@@ -957,6 +1236,8 @@ async function fightBoss() {
       boss.phase = 2;
       boss.atk += 2;
       console.log();
+      await slowPrint(pickRandom(BOSS_PHASE2_LINES), "BRIGHT_RED", 55);
+      await slowPrint("ボスの身体が禍々しい光に包まれた！", "BRIGHT_RED", 40);
       await slowPrint("ボスが激怒した！ATK が上昇した！！", "BRIGHT_RED", 40);
     }
 
@@ -969,6 +1250,15 @@ async function fightBoss() {
       `あなた: HP ${player.hp}/${player.maxHp}  |  暗黒の王: HP ${boss.hp}/${boss.maxHp}`,
     );
 
+    // HP警告
+    if (player.hp / player.maxHp <= 0.3) {
+      console.log(
+        colors.brightRed +
+          "  ⚠ HP危険！もうあと少しも耐えられない…！" +
+          colors.reset,
+      );
+    }
+
     const cmd = await askInput(
       colors.cyan + "[attack/guard/charge/use] >> " + colors.reset,
     );
@@ -980,20 +1270,27 @@ async function fightBoss() {
         player.charging = false;
       }
       boss.hp -= dmg;
+      const flavor = getAttackFlavor(dmg, player.atk * 2, ATTACK_FLAVOR_PLAYER);
       console.log(
-        colors.yellow + `攻撃！ボスに ${dmg} のダメージ。` + colors.reset,
+        colors.yellow +
+          `攻撃！ボスに ${dmg} のダメージ。${flavor}` +
+          colors.reset,
       );
       player.guarding = false;
     } else if (cmd === "guard") {
       player.guarding = true;
-      console.log(
-        colors.cyan + `身構えた。次のダメージが半減される。` + colors.reset,
-      );
+      const guardFlavors = [
+        "全身に力を込め、来たる一撃に備える。",
+        "足を踏み締め、防御の構えをとった。",
+      ];
+      console.log(colors.cyan + pickRandom(guardFlavors) + colors.reset);
     } else if (cmd === "charge") {
       player.charging = true;
-      console.log(
-        colors.magenta + `力を溜めている…次の攻撃が2倍になる。` + colors.reset,
-      );
+      const chargeFlavors = [
+        "渾身の力を次の一撃に込める……！",
+        "魂の限界まで力を絞り出す……！",
+      ];
+      console.log(colors.magenta + pickRandom(chargeFlavors) + colors.reset);
     } else if (cmd === "use") {
       displayItems();
       if (player.items.length > 0) {
@@ -1012,17 +1309,26 @@ async function fightBoss() {
 
     // ボスの攻撃
     if (Math.random() * 100 < dodgeChance) {
-      console.log(colors.cyan + `ボスの攻撃を回避した！` + colors.reset);
+      const dodgeFlavors = [
+        "寸でのところで躱した！",
+        "ボスの攻撃が空を切る！",
+        "間一髪！",
+      ];
+      console.log(
+        colors.cyan +
+          `ボスの攻撃を回避した！ ${pickRandom(dodgeFlavors)}` +
+          colors.reset,
+      );
     } else {
       // フェーズ2: 暗黒の波動（確率で特殊攻撃）
       if (boss.phase === 2 && Math.random() < 0.3) {
         const waveDmg = 3;
         player.hp -= waveDmg;
-        console.log(
-          colors.brightRed +
-            `暗黒の波動！${waveDmg} の固定ダメージ！（ガード不可）` +
-            colors.reset,
-        );
+        const waveLines = [
+          `暗黒の波動が全身を貫く！${waveDmg} の固定ダメージ！（ガード不可）`,
+          `「闇に飲まれろ！」呪いの波動が炸裂！${waveDmg} ダメージ！（ガード不可）`,
+        ];
+        console.log(colors.brightRed + pickRandom(waveLines) + colors.reset);
       } else {
         let dmg = boss.atk;
         if (player.guarding) dmg = Math.ceil(dmg / 2);
@@ -1030,9 +1336,10 @@ async function fightBoss() {
         const guardNote = player.guarding
           ? colors.cyan + "（ガード！）" + colors.reset
           : "";
+        const flavor = getAttackFlavor(dmg, boss.atk, ATTACK_FLAVOR_ENEMY);
         console.log(
           colors.red +
-            `ボスの攻撃！${dmg} のダメージ。` +
+            `ボスの攻撃！${dmg} のダメージ。${flavor}` +
             colors.reset +
             guardNote,
         );
@@ -1040,6 +1347,11 @@ async function fightBoss() {
     }
 
     player.guarding = false;
+  }
+
+  if (player.hp <= 0) {
+    await slowPrint("「ふはは……弱き者よ、永遠に眠れ。」", "BRIGHT_RED", 45);
+    await slowPrint(pickRandom(DEATH_FLAVOR), "RED", 45);
   }
 
   return colors.red + "ボスに敗北してしまった…" + colors.reset;
@@ -1213,7 +1525,7 @@ async function printEpilogue() {
   // ── クレジット ──────────────────────────────────────────────
   console.log(colors.magenta + "─── Thank you for playing ───" + colors.reset);
   await new Promise((r) => setTimeout(r, 400));
-  console.log(colors.brightRed + "\nDARK LABYRINTH - v3.0" + colors.reset);
+  console.log(colors.brightRed + "\nDARK LABYRINTH - v5.0" + colors.reset);
   console.log(colors.cyan + "Original by TarKy | v3.0 改善版" + colors.reset);
   console.log(colors.cyan + "プログラミング研究会 | Pken" + colors.reset);
   console.log(colors.cyan + "OkamotoTakaaki | tarky342.com" + colors.reset);
@@ -1361,6 +1673,7 @@ async function gameLoop() {
 
   while (true) {
     if (player.hp <= 0) {
+      await slowPrint(pickRandom(DEATH_FLAVOR), "RED", 45);
       await slowPrint(
         "体が動かない…次はもっと準備して来てください。",
         "RED",
